@@ -270,9 +270,10 @@ def ensure_source_seeded(
     for tbl_name, cols in table_cols.items():
         if not cols:
             cols = ["Id", "Nombre"]
-        # Verificar si la tabla ya existe
+        # Verificar si la tabla ya existe (insensible a mayúsculas)
         exists = src_conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (tbl_name,)
+            "SELECT name FROM sqlite_master WHERE type='table' AND LOWER(name) = LOWER(?)",
+            (tbl_name,),
         ).fetchone()
         if not exists:
             defs = []
@@ -296,7 +297,8 @@ def ensure_source_seeded(
                 src_conn.execute(f"INSERT INTO {tbl_name} ({col_list}) VALUES ({placeholders})", vals)
             logs.append(f"Tabla origen '{tbl_name}' preparada con {row_count} registros de ejemplo.")
         elif append_new_rows and tbl_name.lower() != "clientes":
-            existing_count = int(src_conn.execute(f"SELECT COUNT(*) FROM {tbl_name}").fetchone()[0])
+            actual_tbl = str(exists[0])
+            existing_count = int(src_conn.execute(f"SELECT COUNT(*) FROM {actual_tbl}").fetchone()[0])
             col_list = ", ".join(cols)
             placeholders = ", ".join("?" for _ in cols)
             new_rows = 2
@@ -314,18 +316,47 @@ def ensure_source_seeded(
                     else:
                         vals.append(sample_seed_value(c, idx))
                 src_conn.execute(
-                    f"INSERT OR IGNORE INTO {tbl_name} ({col_list}) VALUES ({placeholders})", vals
+                    f"INSERT OR IGNORE INTO {actual_tbl} ({col_list}) VALUES ({placeholders})", vals
                 )
-            logs.append(f"Se agregaron {new_rows} registros nuevos a origen '{tbl_name}' para probar carga incremental.")
+            logs.append(f"Se agregaron {new_rows} registros nuevos a origen '{actual_tbl}' para probar carga incremental.")
 
     src_conn.commit()
     return logs
 
 
+def has_conflict_target(dst_conn: sqlite3.Connection, dest_name: str, keys: list[str]) -> bool:
+    if not keys:
+        return False
+    target_set = {k.lower() for k in keys}
+    pk_cols = {
+        str(row["name"]).lower()
+        for row in dst_conn.execute(f"PRAGMA table_info({dest_name})").fetchall()
+        if row["pk"]
+    }
+    if pk_cols == target_set:
+        return True
+    for idx in dst_conn.execute(f"PRAGMA index_list({dest_name})").fetchall():
+        if idx["unique"]:
+            idx_name = str(idx["name"]).replace('"', '""')
+            idx_cols = {
+                str(ic["name"]).lower()
+                for ic in dst_conn.execute(f'PRAGMA index_info("{idx_name}")').fetchall()
+            }
+            if idx_cols == target_set:
+                return True
+    return False
+
+
 def ensure_dest_table(dst_conn: sqlite3.Connection, dest_name: str, columns: list[dict[str, Any]], keys: list[str]) -> None:
     safe_dest = safe_table_expr(dest_name)
+    existing = dst_conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND LOWER(name) = LOWER(?)",
+        (safe_dest,),
+    ).fetchone()
+    if existing:
+        return
+
     defs: list[str] = []
-    key_set = {k.lower() for k in keys}
     seen: set[str] = set()
     for c in columns:
         target = safe_ident(c["target"])
@@ -459,8 +490,13 @@ def run_sqlite_migration(payload: dict[str, Any]) -> dict[str, Any]:
 
                     key_low = {k.lower() for k in keys}
                     update_cols = [tc for tc in target_cols if tc.lower() not in key_low]
+                    can_upsert = has_conflict_target(dst_conn, dest_name, keys)
 
-                    if on_conflict == "insert" or not keys:
+                    if on_conflict == "insert" or not keys or not can_upsert:
+                        if keys and on_conflict != "insert" and not can_upsert:
+                            logs.append(
+                                f"Aviso: '{dest_name}' no tiene PK/UNIQUE sobre {keys}; se ejecuta INSERT plano."
+                            )
                         insert_sql = f"INSERT INTO {dest_name} ({col_list}) VALUES ({placeholders})"
                     elif on_conflict == "ignore" or not update_cols:
                         insert_sql = (

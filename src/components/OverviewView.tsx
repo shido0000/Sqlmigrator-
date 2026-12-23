@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Layers, Play, SlidersHorizontal, AlertTriangle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Database, Layers, Play, SlidersHorizontal, AlertTriangle } from 'lucide-react';
 import type { AppSection, MigrationConfig, ValidationIssue } from '../types/migration';
 import { DIALECT_MAP, PRESETS } from '../lib/presets';
 
@@ -44,12 +44,9 @@ export function OverviewView({
               Diseña y valida migraciones entre bases de datos sin escribir scripts frágiles
             </h1>
             <p className="text-sm lg:text-base text-slate-600 dark:text-slate-400 max-w-xl leading-relaxed">
-              Configura renombres, transformaciones por columna, divisiones split, uniones JOIN y
-              mapas de IDs con integridad referencial. Exporta un{' '}
-              <span className="font-mono text-xs text-slate-900 dark:text-slate-200">
-                migration.yaml
-              </span>{' '}
-              listo para ejecutar con el CLI de sqlmigrator.
+              Sube tus propias bases de datos (.db o .sql), mapea tablas y columnas visualmente, y
+              ejecuta la migración con transformaciones, split, JOIN y mapas de ID sin descargar
+              YAML.
             </p>
           </div>
 
@@ -64,10 +61,18 @@ export function OverviewView({
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('wizard')}
+              onClick={() => onNavigate('connections')}
               className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Abrir asistente guiado
+              <Database className="w-4 h-4" />
+              Subir bases (.db / .sql)
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('wizard')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Asistente guiado
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

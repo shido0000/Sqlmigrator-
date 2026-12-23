@@ -16,8 +16,15 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import type { AppSection, MigrationConfig, SimulatedTableReport } from './types/migration';
+import type {
+  AppSection,
+  MigrationConfig,
+  SimulatedTableReport,
+  UploadedDatabasesState,
+  UploadedDbInfo,
+} from './types/migration';
 import { DEFAULT_CONFIG, PRESETS } from './lib/presets';
+import { buildAutoMappedTables } from './lib/discovery';
 import { exportToYaml, simulateMigration, validateConfig } from './lib/yaml';
 import { OverviewView } from './components/OverviewView';
 import { ConnectionsView } from './components/ConnectionsView';
@@ -86,6 +93,13 @@ export default function App() {
   const [isDark, setIsDark] = useState<boolean>(loadInitialDark);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [uploadedDbs, setUploadedDbs] = useState<UploadedDatabasesState>({
+    sessionId: null,
+    source: null,
+    destination: null,
+  });
+  const [uploadingRole, setUploadingRole] = useState<'source' | 'destination' | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const issues = useMemo(() => validateConfig(config), [config]);
   const errorCount = issues.filter((i) => i.severity === 'error').length;
@@ -163,10 +177,187 @@ export default function App() {
     setAutoRunToken((n) => n + 1);
   };
 
+  const readFileAsBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = res.indexOf(',');
+        resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
+      reader.readAsDataURL(file);
+    });
+
+  const handleUploadDatabase = async (role: 'source' | 'destination', file: File) => {
+    setUploadError(null);
+    const ext = file.name.toLowerCase().split('.').pop() ?? '';
+    const isSql = ext === 'sql';
+    const isSqlite = ext === 'db' || ext === 'sqlite' || ext === 'sqlite3';
+    if (!isSql && !isSqlite) {
+      setUploadError(
+        'Formato no soportado. Selecciona una base SQLite (.db, .sqlite, .sqlite3) o un script DDL/DML (.sql).'
+      );
+      return;
+    }
+    const maxBytes = isSql ? 8 * 1024 * 1024 : 24 * 1024 * 1024;
+    if (file.size === 0 || file.size > maxBytes) {
+      setUploadError(
+        isSql
+          ? 'El archivo .sql está vacío o supera el límite de 8 MB.'
+          : 'La base SQLite está vacía o supera el límite de 24 MB.'
+      );
+      return;
+    }
+
+    setUploadingRole(role);
+    try {
+      const contentBase64 = await readFileAsBase64(file);
+      const response = await fetch('/api/databases/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role,
+          fileName: file.name,
+          contentBase64,
+          sessionId: uploadedDbs.sessionId,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        setUploadError(data.error || 'No se pudo procesar la base de datos.');
+        return;
+      }
+
+      const info: UploadedDbInfo = {
+        fileName: data.fileName,
+        fileType: data.fileType,
+        sizeBytes: data.sizeBytes,
+        tables: data.schema?.tables ?? [],
+      };
+
+      setUploadedDbs((prev) => ({
+        ...prev,
+        sessionId: data.sessionId ?? prev.sessionId,
+        [role]: info,
+      }));
+
+      setConfig((prev) => ({
+        ...prev,
+        [role]: {
+          ...prev[role],
+          dialect: data.fileType === 'sqlite' ? 'sqlite' : prev[role].dialect,
+          url: `sqlite:///sandbox/${role}.db`,
+        },
+      }));
+      setSimulationReports(null);
+
+      const label = role === 'source' ? 'origen' : 'destino';
+      showToast(`Base ${label} cargada: ${info.tables.length} tablas detectadas`);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Error de red al subir la base de datos.'
+      );
+    } finally {
+      setUploadingRole(null);
+    }
+  };
+
+  const handleRemoveUploadedDatabase = async (role: 'source' | 'destination') => {
+    setUploadError(null);
+    if (uploadedDbs.sessionId) {
+      try {
+        await fetch(
+          `/api/databases/upload?sessionId=${encodeURIComponent(uploadedDbs.sessionId)}&role=${role}`,
+          { method: 'DELETE' }
+        );
+      } catch {
+        // Limpieza silenciosa en UI si falla la red
+      }
+    }
+    setUploadedDbs((prev) => ({
+      ...prev,
+      [role]: null,
+    }));
+    showToast(
+      role === 'source'
+        ? 'Base de datos origen quitada de la sesión'
+        : 'Base de datos destino quitada de la sesión'
+    );
+  };
+
+  const handleAutoMapFromUploaded = () => {
+    const srcTables = uploadedDbs.source?.tables ?? [];
+    const dstTables = uploadedDbs.destination?.tables ?? [];
+    if (srcTables.length === 0) {
+      setUploadError('Sube primero la base de datos origen para generar el mapeo.');
+      return;
+    }
+    const { tables: generated, matchedCount } = buildAutoMappedTables(srcTables, dstTables);
+    if (generated.length === 0) {
+      setUploadError('La base origen no contiene tablas de usuario para mapear.');
+      return;
+    }
+    setConfig((prev) => ({
+      ...prev,
+      tables: generated,
+    }));
+    setSelectedTableIndex(0);
+    setSimulationReports(null);
+    setSection('tables');
+    showToast(
+      dstTables.length > 0
+        ? `Mapeo generado: ${generated.length} tablas (${matchedCount} emparejadas con destino)`
+        : `Mapeo generado automáticamente para ${generated.length} tablas`
+    );
+  };
+
+  const handleRefreshAfterExecution = async (activeSessionId: string) => {
+    try {
+      const res = await fetch(
+        `/api/databases/schema?sessionId=${encodeURIComponent(activeSessionId)}`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data.ok) return;
+      setUploadedDbs((prev) => ({
+        sessionId: activeSessionId,
+        source: prev.source
+          ? { ...prev.source, tables: data.source?.tables ?? prev.source.tables }
+          : null,
+        destination: prev.destination
+          ? {
+              ...prev.destination,
+              tables: data.destination?.tables ?? prev.destination.tables,
+            }
+          : data.destination?.exists && (data.destination?.tables?.length ?? 0) > 0
+            ? {
+                fileName: 'destination.db (migrada)',
+                fileType: 'sqlite',
+                sizeBytes: 0,
+                tables: data.destination.tables,
+              }
+            : null,
+      }));
+    } catch {
+      // Silenciar
+    }
+  };
+
+  const handleResetSandboxSession = () => {
+    setUploadedDbs({
+      sessionId: null,
+      source: null,
+      destination: null,
+    });
+    setUploadError(null);
+  };
+
   const handleReset = () => {
     setConfig(structuredClone(DEFAULT_CONFIG));
     setSelectedTableIndex(0);
     setSimulationReports(null);
+    handleResetSandboxSession();
     showToast('Proyecto restablecido al ejemplo SQL Server → PostgreSQL');
   };
 
@@ -336,14 +527,25 @@ export default function App() {
             />
           )}
           {section === 'connections' && (
-            <ConnectionsView config={config} onChange={setConfig} />
+            <ConnectionsView
+              config={config}
+              uploadedDbs={uploadedDbs}
+              uploadingRole={uploadingRole}
+              uploadError={uploadError}
+              onChange={setConfig}
+              onUploadDatabase={handleUploadDatabase}
+              onRemoveUploadedDatabase={handleRemoveUploadedDatabase}
+              onAutoMapFromUploaded={handleAutoMapFromUploaded}
+            />
           )}
           {section === 'tables' && (
             <TablesMapperView
               config={config}
+              uploadedDbs={uploadedDbs}
               selectedIndex={selectedTableIndex}
               onSelectIndex={setSelectedTableIndex}
               onChange={setConfig}
+              onOpenConnections={() => navigate('connections')}
             />
           )}
           {section === 'idmaps' && (
@@ -362,6 +564,13 @@ export default function App() {
             <RunMigrationView
               config={config}
               issues={issues}
+              sessionId={uploadedDbs.sessionId}
+              uploadedDbs={uploadedDbs}
+              onSessionIdChange={(id) =>
+                setUploadedDbs((prev) => ({ ...prev, sessionId: id }))
+              }
+              onResetSession={handleResetSandboxSession}
+              onAfterExecution={handleRefreshAfterExecution}
               onNotify={showToast}
               autoTriggerToken={autoRunToken}
             />

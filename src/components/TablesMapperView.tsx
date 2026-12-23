@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Copy, Plus, Search, Trash2, X, Wand2 } from 'lucide-react';
+import { Copy, Plus, Search, Trash2, X, Wand2, Database } from 'lucide-react';
 import type {
   ColumnMap,
   ConflictStrategy,
@@ -7,23 +7,29 @@ import type {
   TableMap,
   TableMode,
   TransformName,
+  UploadedDatabasesState,
 } from '../types/migration';
 import { TRANSFORMS } from '../lib/presets';
+import { buildTableMapFromInspected } from '../lib/discovery';
 import { applyClientTransform, sampleValueForColumn } from '../lib/transforms';
 import { extractSqlAliases } from '../lib/yaml';
 
 interface TablesMapperViewProps {
   config: MigrationConfig;
+  uploadedDbs: UploadedDatabasesState;
   selectedIndex: number;
   onSelectIndex: (idx: number) => void;
   onChange: (next: MigrationConfig) => void;
+  onOpenConnections: () => void;
 }
 
 export function TablesMapperView({
   config,
+  uploadedDbs,
   selectedIndex,
   onSelectIndex,
   onChange,
+  onOpenConnections,
 }: TablesMapperViewProps) {
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | TableMode>('all');
@@ -46,6 +52,42 @@ export function TablesMapperView({
   }, [config.tables, modeFilter, search]);
 
   const activeTable = config.tables[selectedIndex] ?? null;
+
+  const sourceTablesList = uploadedDbs.source?.tables ?? [];
+  const destTablesList = uploadedDbs.destination?.tables ?? [];
+
+  const unmappedSourceTables = useMemo(() => {
+    const mappedSources = new Set(
+      config.tables.map((t) => t.source.split('.').pop()?.toLowerCase() ?? '')
+    );
+    return sourceTablesList.filter((t) => !mappedSources.has(t.name.toLowerCase()));
+  }, [config.tables, sourceTablesList]);
+
+  const activeInspectedSource = useMemo(() => {
+    if (!activeTable) return null;
+    const cleanName = activeTable.source.split('.').pop()?.toLowerCase() ?? '';
+    return sourceTablesList.find((t) => t.name.toLowerCase() === cleanName) ?? null;
+  }, [activeTable, sourceTablesList]);
+
+  const activeInspectedDest = useMemo(() => {
+    if (!activeTable || activeTable.mode !== 'merge' || !activeTable.destination) return null;
+    const cleanName = activeTable.destination.split('.').pop()?.toLowerCase() ?? '';
+    return destTablesList.find((t) => t.name.toLowerCase() === cleanName) ?? null;
+  }, [activeTable, destTablesList]);
+
+  const unmappedSourceCols = useMemo(() => {
+    if (!activeTable || !activeInspectedSource) return [];
+    const mapped = new Set(
+      activeTable.columns.map((c) => (c.source ?? '').toLowerCase()).filter(Boolean)
+    );
+    return activeInspectedSource.columns.filter((c) => !mapped.has(c.name.toLowerCase()));
+  }, [activeTable, activeInspectedSource]);
+
+  const unmappedDestCols = useMemo(() => {
+    if (!activeTable || !activeInspectedDest) return [];
+    const mapped = new Set(activeTable.columns.map((c) => c.target.toLowerCase()));
+    return activeInspectedDest.columns.filter((c) => !mapped.has(c.name.toLowerCase()));
+  }, [activeTable, activeInspectedDest]);
 
   const updateTable = (idx: number, patch: Partial<TableMap>) => {
     const nextTables = config.tables.map((t, i) => (i === idx ? { ...t, ...patch } : t));
@@ -192,14 +234,26 @@ export function TablesMapperView({
             Configura renombres, transformaciones por columna, divisiones split y consultas JOIN.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={addTable}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Nueva tabla
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {sourceTablesList.length === 0 && destTablesList.length === 0 && (
+            <button
+              type="button"
+              onClick={onOpenConnections}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Database className="w-3.5 h-3.5" />
+              Subir bases de datos
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={addTable}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Nueva tabla
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -262,6 +316,50 @@ export function TablesMapperView({
               })
             )}
           </div>
+
+          {unmappedSourceTables.length > 0 && (
+            <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
+              <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800/80">
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Origen sin mapear ({unmappedSourceTables.length})
+                </p>
+              </div>
+              <div className="divide-y divide-slate-200/60 dark:divide-slate-800/60 max-h-48 overflow-y-auto">
+                {unmappedSourceTables.map((srcTbl) => {
+                  const matchingDst =
+                    destTablesList.find((d) => d.name.toLowerCase() === srcTbl.name.toLowerCase()) ??
+                    null;
+                  return (
+                    <div
+                      key={srcTbl.name}
+                      className="px-4 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-mono text-slate-800 dark:text-slate-200 truncate">
+                          {srcTbl.name}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          {srcTbl.columns.length} cols · {srcTbl.rowCount} filas
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newMap = buildTableMapFromInspected(srcTbl, matchingDst);
+                          const nextTables = [...config.tables, newMap];
+                          onChange({ ...config, tables: nextTables });
+                          onSelectIndex(nextTables.length - 1);
+                        }}
+                        className="px-2.5 py-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        + Mapear
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </aside>
 
         {/* Editor derecho */}
@@ -348,10 +446,16 @@ export function TablesMapperView({
                     </label>
                     <input
                       type="text"
+                      list="uploaded-source-tables"
                       value={activeTable.source}
                       onChange={(e) => updateTable(selectedIndex, { source: e.target.value })}
                       className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
                     />
+                    <datalist id="uploaded-source-tables">
+                      {sourceTablesList.map((st) => (
+                        <option key={st.name} value={st.name} />
+                      ))}
+                    </datalist>
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -382,12 +486,18 @@ export function TablesMapperView({
                       </label>
                       <input
                         type="text"
+                        list="uploaded-dest-tables"
                         value={activeTable.destination ?? ''}
                         onChange={(e) =>
                           updateTable(selectedIndex, { destination: e.target.value })
                         }
                         className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100"
                       />
+                      <datalist id="uploaded-dest-tables">
+                        {destTablesList.map((dt) => (
+                          <option key={dt.name} value={dt.name} />
+                        ))}
+                      </datalist>
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -617,7 +727,15 @@ export function TablesMapperView({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                       {activeTable.columns.map((col, colIdx) => {
                         const overrideKey = `${selectedIndex}:${colIdx}`;
-                        const defaultSample = sampleValueForColumn(col.source);
+                        const realFirstRow = activeInspectedSource?.sampleRows?.[0];
+                        const realSample =
+                          col.source && realFirstRow && col.source in realFirstRow
+                            ? realFirstRow[col.source]
+                            : undefined;
+                        const defaultSample =
+                          realSample !== undefined
+                            ? realSample
+                            : sampleValueForColumn(col.source);
                         const currentSample =
                           overrideKey in sampleOverrides
                             ? sampleOverrides[overrideKey]
@@ -642,6 +760,7 @@ export function TablesMapperView({
                             <td className="px-4 py-2.5">
                               <input
                                 type="text"
+                                list="active-source-columns"
                                 value={col.source ?? ''}
                                 onChange={(e) =>
                                   updateColumn(colIdx, {
@@ -655,6 +774,7 @@ export function TablesMapperView({
                             <td className="px-4 py-2.5">
                               <input
                                 type="text"
+                                list="active-dest-columns"
                                 value={col.target}
                                 onChange={(e) =>
                                   updateColumn(colIdx, { target: e.target.value })
@@ -810,6 +930,84 @@ export function TablesMapperView({
                     </tbody>
                   </table>
                 </div>
+
+                <datalist id="active-source-columns">
+                  {(activeInspectedSource?.columns ?? []).map((c) => (
+                    <option key={c.name} value={c.name} />
+                  ))}
+                </datalist>
+                <datalist id="active-dest-columns">
+                  {(activeInspectedDest?.columns ?? []).map((c) => (
+                    <option key={c.name} value={c.name} />
+                  ))}
+                </datalist>
+
+                {(unmappedSourceCols.length > 0 || unmappedDestCols.length > 0) && (
+                  <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    {unmappedSourceCols.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="font-medium text-slate-700 dark:text-slate-300">
+                          Columnas en origen sin mapear ({unmappedSourceCols.length})
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {unmappedSourceCols.map((sc) => (
+                            <button
+                              key={sc.name}
+                              type="button"
+                              onClick={() =>
+                                updateTable(selectedIndex, {
+                                  columns: [
+                                    ...activeTable.columns,
+                                    {
+                                      source: sc.name,
+                                      target: sc.name.toLowerCase(),
+                                      transform: null,
+                                      map: null,
+                                    },
+                                  ],
+                                })
+                              }
+                              className="px-2.5 py-1 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-600 rounded text-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                              + {sc.name} ({sc.type})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {unmappedDestCols.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="font-medium text-slate-700 dark:text-slate-300">
+                          Columnas en destino sin mapear ({unmappedDestCols.length})
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {unmappedDestCols.map((dc) => (
+                            <button
+                              key={dc.name}
+                              type="button"
+                              onClick={() =>
+                                updateTable(selectedIndex, {
+                                  columns: [
+                                    ...activeTable.columns,
+                                    {
+                                      source: null,
+                                      target: dc.name,
+                                      transform: 'default',
+                                      map: { value: '' },
+                                    },
+                                  ],
+                                })
+                              }
+                              className="px-2.5 py-1 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-600 rounded text-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                              + {dc.name} ({dc.type})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </section>
             </>
           )}

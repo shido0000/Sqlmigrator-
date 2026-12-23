@@ -152,6 +152,33 @@ export interface RunnerStatus {
   sqlmigratorCliAvailable: boolean;
 }
 
+export interface InspectedColumn {
+  name: string;
+  type: string;
+  notNull: boolean;
+  primaryKey: boolean;
+}
+
+export interface InspectedTable {
+  name: string;
+  rowCount: number;
+  columns: InspectedColumn[];
+  sampleRows: Array<Record<string, unknown>>;
+}
+
+export interface UploadedDbInfo {
+  fileName: string;
+  fileType: 'sqlite' | 'sql';
+  sizeBytes: number;
+  tables: InspectedTable[];
+}
+
+export interface UploadedDatabasesState {
+  sessionId: string | null;
+  source: UploadedDbInfo | null;
+  destination: UploadedDbInfo | null;
+}
+
 export type AppSection =
   | 'overview'
   | 'connections'

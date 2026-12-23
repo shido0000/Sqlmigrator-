@@ -1,12 +1,37 @@
-import { useState } from 'react';
-import { AlertCircle, CheckCircle2, Eye, EyeOff, RefreshCw } from 'lucide-react';
-import type { Dialect, MigrationConfig, MigrationMode, IdStrategy } from '../types/migration';
+import { useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  FileUp,
+  Loader2,
+  RefreshCw,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
+import type {
+  Dialect,
+  IdStrategy,
+  MigrationConfig,
+  MigrationMode,
+  UploadedDatabasesState,
+  UploadedDbInfo,
+} from '../types/migration';
 import { DIALECT_MAP, DIALECTS } from '../lib/presets';
+import { formatBytes } from '../lib/discovery';
 import { generateUuid4, isValidUuid } from '../lib/transforms';
 
 interface ConnectionsViewProps {
   config: MigrationConfig;
+  uploadedDbs: UploadedDatabasesState;
+  uploadingRole: 'source' | 'destination' | null;
+  uploadError: string | null;
   onChange: (next: MigrationConfig) => void;
+  onUploadDatabase: (role: 'source' | 'destination', file: File) => Promise<void>;
+  onRemoveUploadedDatabase: (role: 'source' | 'destination') => Promise<void>;
+  onAutoMapFromUploaded: () => void;
 }
 
 function ConnectionCard({
@@ -14,19 +39,36 @@ function ConnectionCard({
   title,
   dialect,
   url,
+  uploadedInfo,
+  isUploading,
   onDialectChange,
   onUrlChange,
+  onUploadFile,
+  onRemoveUpload,
 }: {
   role: 'source' | 'destination';
   title: string;
   dialect: Dialect;
   url: string;
+  uploadedInfo: UploadedDbInfo | null;
+  isUploading: boolean;
   onDialectChange: (d: Dialect) => void;
   onUrlChange: (url: string) => void;
+  onUploadFile: (file: File) => Promise<void>;
+  onRemoveUpload: () => Promise<void>;
 }) {
   const [showUrl, setShowUrl] = useState(true);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const info = DIALECT_MAP[dialect];
   const urlValid = url.trim().length > 0 && url.includes('://');
+
+  const handleFiles = (files: FileList | null) => {
+    const file = files?.[0];
+    if (file) {
+      void onUploadFile(file);
+    }
+  };
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
@@ -40,7 +82,14 @@ function ConnectionCard({
           </h2>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
-          {urlValid ? (
+          {uploadedInfo ? (
+            <>
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                Archivo cargado
+              </span>
+            </>
+          ) : urlValid ? (
             <>
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               <span className="text-emerald-700 dark:text-emerald-400 font-medium">
@@ -56,6 +105,111 @@ function ConnectionCard({
             </>
           )}
         </div>
+      </div>
+
+      {/* Subida directa de archivo de base de datos */}
+      <div className="space-y-2">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".db,.sqlite,.sqlite3,.sql"
+          onChange={(e) => {
+            handleFiles(e.target.files);
+            e.target.value = '';
+          }}
+          className="hidden"
+        />
+
+        {uploadedInfo ? (
+          <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {uploadedInfo.fileName}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  {uploadedInfo.fileType === 'sqlite' ? 'SQLite' : 'Script SQL'} ·{' '}
+                  {formatBytes(uploadedInfo.sizeBytes)} · {uploadedInfo.tables.length}{' '}
+                  {uploadedInfo.tables.length === 1 ? 'tabla' : 'tablas'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isUploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md cursor-pointer whitespace-nowrap"
+                >
+                  Reemplazar
+                </button>
+                <button
+                  type="button"
+                  disabled={isUploading}
+                  onClick={() => void onRemoveUpload()}
+                  aria-label="Quitar base subida"
+                  className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-1.5 max-h-36 overflow-y-auto">
+              {uploadedInfo.tables.map((t) => (
+                <div
+                  key={t.name}
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="font-mono text-slate-800 dark:text-slate-200 truncate">
+                    {t.name}
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap shrink-0">
+                    {t.columns.length} cols · {t.rowCount} filas
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              handleFiles(e.dataTransfer.files);
+            }}
+            className={`p-4 rounded-lg border border-dashed transition-colors text-center ${
+              isDragging
+                ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30'
+                : 'border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50'
+            }`}
+          >
+            <div className="flex flex-col items-center gap-2">
+              {isUploading ? (
+                <Loader2 className="w-5 h-5 text-blue-700 dark:text-blue-400 animate-spin" />
+              ) : (
+                <FileUp className="w-5 h-5 text-slate-400" />
+              )}
+              <div className="text-xs text-slate-600 dark:text-slate-400">
+                {isUploading
+                  ? 'Inspeccionando esquema de la base de datos...'
+                  : 'Arrastra tu archivo .db, .sqlite o .sql aquí, o'}
+              </div>
+              <button
+                type="button"
+                disabled={isUploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-600 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Subir base de datos {role === 'source' ? 'origen' : 'destino'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Selector de dialecto */}
@@ -140,7 +294,16 @@ function ConnectionCard({
   );
 }
 
-export function ConnectionsView({ config, onChange }: ConnectionsViewProps) {
+export function ConnectionsView({
+  config,
+  uploadedDbs,
+  uploadingRole,
+  uploadError,
+  onChange,
+  onUploadDatabase,
+  onRemoveUploadedDatabase,
+  onAutoMapFromUploaded,
+}: ConnectionsViewProps) {
   const { options } = config;
   const nsValid = isValidUuid(options.uuid5_namespace);
 
@@ -154,16 +317,60 @@ export function ConnectionsView({ config, onChange }: ConnectionsViewProps) {
     });
   };
 
+  const hasUploadedSource = Boolean(uploadedDbs.source && uploadedDbs.source.tables.length > 0);
+  const hasUploadedDest = Boolean(
+    uploadedDbs.destination && uploadedDbs.destination.tables.length > 0
+  );
+
   return (
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
-          Conexiones y opciones globales
+          Conexiones y bases de datos
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-          Elige cualquier combinación entre SQL Server, PostgreSQL, MySQL, Oracle y SQLite.
+          Sube tus archivos SQLite (<span className="font-mono text-xs">.db/.sqlite</span>) o dumps{' '}
+          <span className="font-mono text-xs">.sql</span> para inspeccionar tablas y empezar a
+          mapear, o conecta motores externos por URL.
         </p>
       </div>
+
+      {uploadError && (
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-300">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{uploadError}</span>
+        </div>
+      )}
+
+      {(hasUploadedSource || hasUploadedDest) && (
+        <section className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Wand2 className="w-4 h-4 text-blue-700 dark:text-blue-400" />
+              Esquemas listos para mapear
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              {hasUploadedSource
+                ? `Origen: ${uploadedDbs.source!.fileName} (${uploadedDbs.source!.tables.length} tablas)`
+                : 'Origen pendiente de subir'}
+              {' · '}
+              {hasUploadedDest
+                ? `Destino: ${uploadedDbs.destination!.fileName} (${uploadedDbs.destination!.tables.length} tablas)`
+                : 'Destino opcional (se creará automáticamente si no lo subes)'}
+            </p>
+          </div>
+          {hasUploadedSource && (
+            <button
+              type="button"
+              onClick={onAutoMapFromUploaded}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Auto-mapear y empezar a mapear
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <ConnectionCard
@@ -171,6 +378,8 @@ export function ConnectionsView({ config, onChange }: ConnectionsViewProps) {
           title="Base de datos origen"
           dialect={config.source.dialect}
           url={config.source.url}
+          uploadedInfo={uploadedDbs.source}
+          isUploading={uploadingRole === 'source'}
           onDialectChange={(dialect) =>
             onChange({
               ...config,
@@ -178,6 +387,8 @@ export function ConnectionsView({ config, onChange }: ConnectionsViewProps) {
             })
           }
           onUrlChange={(url) => onChange({ ...config, source: { ...config.source, url } })}
+          onUploadFile={(file) => onUploadDatabase('source', file)}
+          onRemoveUpload={() => onRemoveUploadedDatabase('source')}
         />
 
         <ConnectionCard
@@ -185,6 +396,8 @@ export function ConnectionsView({ config, onChange }: ConnectionsViewProps) {
           title="Base de datos destino"
           dialect={config.destination.dialect}
           url={config.destination.url}
+          uploadedInfo={uploadedDbs.destination}
+          isUploading={uploadingRole === 'destination'}
           onDialectChange={(dialect) =>
             onChange({
               ...config,
@@ -194,6 +407,8 @@ export function ConnectionsView({ config, onChange }: ConnectionsViewProps) {
           onUrlChange={(url) =>
             onChange({ ...config, destination: { ...config.destination, url } })
           }
+          onUploadFile={(file) => onUploadDatabase('destination', file)}
+          onRemoveUpload={() => onRemoveUploadedDatabase('destination')}
         />
       </div>
 

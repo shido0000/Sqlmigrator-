@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Database,
+  Download,
   Loader2,
   Play,
   Plus,
@@ -15,6 +16,7 @@ import type {
   ExecutionResult,
   MigrationConfig,
   RunnerStatus,
+  UploadedDatabasesState,
   ValidationIssue,
 } from '../types/migration';
 import { DIALECT_MAP } from '../lib/presets';
@@ -22,6 +24,11 @@ import { DIALECT_MAP } from '../lib/presets';
 interface RunMigrationViewProps {
   config: MigrationConfig;
   issues: ValidationIssue[];
+  sessionId: string | null;
+  uploadedDbs: UploadedDatabasesState;
+  onSessionIdChange: (id: string | null) => void;
+  onResetSession: () => void;
+  onAfterExecution?: (sessionId: string) => void;
   onNotify: (msg: string) => void;
   autoTriggerToken: number;
 }
@@ -29,6 +36,11 @@ interface RunMigrationViewProps {
 export function RunMigrationView({
   config,
   issues,
+  sessionId,
+  uploadedDbs,
+  onSessionIdChange,
+  onResetSession,
+  onAfterExecution,
   onNotify,
   autoTriggerToken,
 }: RunMigrationViewProps) {
@@ -36,7 +48,6 @@ export function RunMigrationView({
   const [engineChoice, setEngineChoice] = useState<'sqlite-local' | 'sqlmigrator-cli'>(
     'sqlite-local'
   );
-  const [sessionId, setSessionId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<ExecutionResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -89,6 +100,10 @@ export function RunMigrationView({
       return;
     }
 
+    if (opts?.resetSandbox) {
+      onResetSession();
+    }
+
     setRunning(true);
     setErrorMsg(null);
     try {
@@ -110,7 +125,10 @@ export function RunMigrationView({
         return;
       }
       setResult(data);
-      if (data.sessionId) setSessionId(data.sessionId);
+      if (data.sessionId) {
+        onSessionIdChange(data.sessionId);
+        onAfterExecution?.(data.sessionId);
+      }
       const previewKeys = Object.keys(data.tablePreviews ?? {});
       if (previewKeys.length > 0) {
         setSelectedPreviewTable((prev) =>
@@ -151,6 +169,8 @@ export function RunMigrationView({
     0
   );
 
+  const hasUploadedDbs = Boolean(uploadedDbs.source || uploadedDbs.destination);
+
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -186,6 +206,16 @@ export function RunMigrationView({
                 <RotateCcw className="w-3.5 h-3.5" />
                 Reiniciar BD de sesión
               </button>
+              {result && (
+                <a
+                  href={`/api/databases/download?sessionId=${encodeURIComponent(sessionId)}&role=destination`}
+                  download
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Descargar destino (.db)
+                </a>
+              )}
             </>
           )}
           <button
@@ -203,6 +233,26 @@ export function RunMigrationView({
           </button>
         </div>
       </div>
+
+      {hasUploadedDbs && (
+        <section className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/70 text-xs text-emerald-900 dark:text-emerald-200">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">Bases de datos cargadas en esta sesión</p>
+              <p className="text-emerald-800 dark:text-emerald-300">
+                {uploadedDbs.source
+                  ? `Origen: ${uploadedDbs.source.fileName} (${uploadedDbs.source.tables.length} tablas)`
+                  : 'Origen: sin archivo subido (se usarán datos de muestra si la tabla no existe)'}
+                {' · '}
+                {uploadedDbs.destination
+                  ? `Destino: ${uploadedDbs.destination.fileName} (${uploadedDbs.destination.tables.length} tablas)`
+                  : 'Destino: se creará automáticamente al migrar'}
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Selector de motor de ejecución */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
