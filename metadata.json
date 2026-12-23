@@ -1,0 +1,6 @@
+{
+  "name": "sqlmigrator Studio",
+  "description": "Interfaz gráfica intuitiva para diseñar, validar, simular y exportar migraciones de bases de datos multi-SGBD con sqlmigrator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
