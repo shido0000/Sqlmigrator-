@@ -268,11 +268,29 @@ export function WizardView({
         {step === 5 && (
           <div className="space-y-4">
             <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              Paso 5 — Exporta migration.yaml y ejecuta
+              Paso 5 — Ejecuta directamente o exporta el YAML
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Abre la vista de YAML para descargar el archivo y corre estos comandos en tu terminal:
+              Puedes ejecutar la migración directamente dentro de esta misma interfaz sin
+              descargar archivos, o bien exportar <span className="font-mono">migration.yaml</span>{' '}
+              para correrla en tu terminal:
             </p>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate('run')}
+                className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+              >
+                Ejecutar ahora en la interfaz
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('yaml')}
+                className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
+              >
+                Ver YAML y comandos
+              </button>
+            </div>
             {[
               { label: 'Validar conteos', cmd: commands.validate },
               { label: 'Ejecutar migración', cmd: commands.run },
@@ -299,22 +317,6 @@ export function WizardView({
                 </pre>
               </div>
             ))}
-            <div className="flex flex-wrap gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => onNavigate('yaml')}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
-              >
-                Ir a exportar YAML
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('validation')}
-                className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
-              >
-                Ver simulación de datos
-              </button>
-            </div>
           </div>
         )}
 

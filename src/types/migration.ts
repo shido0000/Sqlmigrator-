@@ -102,11 +102,62 @@ export interface SimulatedTableReport {
   }>;
 }
 
+export interface ExecutionTableReport {
+  table: string;
+  sourceTable: string;
+  mode: TableMode;
+  strategy: ConflictStrategy;
+  rowsLoaded: number;
+  durationMs: number;
+  watermark: string | null;
+}
+
+export interface ExecutionValidationItem {
+  table: string;
+  sourceCount: number;
+  destCount: number;
+  status: 'OK' | 'MISMATCH';
+}
+
+export interface ExecutionResult {
+  ok: boolean;
+  runId: string;
+  engine: 'sqlite-local' | 'sqlmigrator-cli';
+  sessionId: string | null;
+  durationMs: number;
+  reports: ExecutionTableReport[];
+  validation: ExecutionValidationItem[];
+  tablePreviews: Record<string, Array<Record<string, unknown>>>;
+  logs: string[];
+  error?: string;
+}
+
+export interface ExecutionHistoryItem {
+  id: string;
+  timestamp: string;
+  engine: 'sqlite-local' | 'sqlmigrator-cli';
+  mode: string;
+  sourceDialect: string;
+  destDialect: string;
+  tablesCount: number;
+  rowsLoaded: number;
+  durationMs: number;
+  status: 'OK' | 'MISMATCH' | 'ERROR';
+  summary: string;
+}
+
+export interface RunnerStatus {
+  sqliteSandboxAvailable: boolean;
+  pythonVersion: string | null;
+  sqlmigratorCliAvailable: boolean;
+}
+
 export type AppSection =
   | 'overview'
   | 'connections'
   | 'tables'
   | 'idmaps'
   | 'wizard'
+  | 'run'
   | 'validation'
   | 'yaml';

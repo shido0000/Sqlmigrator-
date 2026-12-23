@@ -25,6 +25,7 @@ import { TablesMapperView } from './components/TablesMapperView';
 import { IdMapsView } from './components/IdMapsView';
 import { WizardView } from './components/WizardView';
 import { SimulationView } from './components/SimulationView';
+import { RunMigrationView } from './components/RunMigrationView';
 import { YamlCliView } from './components/YamlCliView';
 
 const STORAGE_CONFIG_KEY = 'sqlmigrator_studio_config_v1';
@@ -43,6 +44,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'tables', label: 'Tablas y mapeo', breadcrumb: 'Tablas y transformaciones', icon: Table2 },
   { id: 'idmaps', label: 'Mapas de ID', breadcrumb: 'Mapas de ID (FKs)', icon: Link2 },
   { id: 'wizard', label: 'Asistente', breadcrumb: 'Asistente guiado', icon: Compass },
+  { id: 'run', label: 'Ejecutar', breadcrumb: 'Ejecución directa', icon: Play },
   {
     id: 'validation',
     label: 'Validación',
@@ -80,6 +82,7 @@ export default function App() {
   const [config, setConfig] = useState<MigrationConfig>(loadInitialConfig);
   const [selectedTableIndex, setSelectedTableIndex] = useState(0);
   const [simulationReports, setSimulationReports] = useState<SimulatedTableReport[] | null>(null);
+  const [autoRunToken, setAutoRunToken] = useState(0);
   const [isDark, setIsDark] = useState<boolean>(loadInitialDark);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -153,6 +156,11 @@ export default function App() {
     setSimulationReports(reports);
     setSection('validation');
     showToast(`Simulación completada (${reports.length} destinos)`);
+  };
+
+  const handleRunDirectly = () => {
+    setSection('run');
+    setAutoRunToken((n) => n + 1);
   };
 
   const handleReset = () => {
@@ -303,11 +311,11 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={handleRunSimulation}
+              onClick={handleRunDirectly}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Play className="w-3.5 h-3.5" />
-              Simular
+              Ejecutar migración
             </button>
           </div>
         </header>
@@ -324,7 +332,7 @@ export default function App() {
                 setSelectedTableIndex(idx);
                 navigate('tables');
               }}
-              onRunSimulation={handleRunSimulation}
+              onRunSimulation={handleRunDirectly}
             />
           )}
           {section === 'connections' && (
@@ -348,6 +356,14 @@ export default function App() {
               onChange={setConfig}
               onNavigate={navigate}
               onCopy={handleCopy}
+            />
+          )}
+          {section === 'run' && (
+            <RunMigrationView
+              config={config}
+              issues={issues}
+              onNotify={showToast}
+              autoTriggerToken={autoRunToken}
             />
           )}
           {section === 'validation' && (
